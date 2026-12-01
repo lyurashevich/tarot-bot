@@ -1,3 +1,4 @@
+from datetime import time
 from functools import lru_cache
 from zoneinfo import ZoneInfo
 
@@ -37,6 +38,8 @@ class BotSettings(BaseSettings):
     bot_timezone: str = "Europe/Minsk"
     # The deck whose images users see (code from scripts/import_deck.py --deck).
     default_deck_code: str = "rider_waite"
+    # When subscribers get the card of the day, in BOT_TIMEZONE.
+    broadcast_time: time = time(9, 0)
 
     @property
     def timezone(self) -> ZoneInfo:

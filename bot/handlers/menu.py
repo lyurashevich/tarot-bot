@@ -11,11 +11,6 @@ async def handle_spread(message: Message) -> None:
     await message.answer(texts.SPREAD_SOON)
 
 
-@router.message(F.text == texts.BUTTON_SUBSCRIPTION)
-async def handle_subscription(message: Message) -> None:
-    await message.answer(texts.SUBSCRIPTION_SOON)
-
-
 @router.message()
 async def handle_anything_else(message: Message) -> None:
     """Any other message: point the user back to the menu (and restore it if it was hidden)."""

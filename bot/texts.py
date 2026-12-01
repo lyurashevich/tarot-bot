@@ -1,5 +1,7 @@
 """All user-facing texts. Messages use Telegram HTML markup."""
 
+from datetime import time
+
 # Main menu buttons. Handlers match incoming messages against these exact strings.
 BUTTON_DAILY_CARD = "🃏 Карта дня"
 BUTTON_SPREAD = "🔮 Расклад"
@@ -21,9 +23,7 @@ WELCOME = (
 
 USE_MENU = "Выбери, что тебе нужно, в меню ниже 👇"
 
-DAILY_CARD_ALREADY_DRAWN = (
-    "Карта дня на сегодня у тебя уже есть, приходи завтра 🌟"
-)
+DAILY_CARD_ALREADY_DRAWN = "Карта дня на сегодня у тебя уже есть, приходи завтра 🌟"
 SOMETHING_WENT_WRONG = "Что-то пошло не так 😔 Попробуй чуть позже."
 
 
@@ -32,9 +32,22 @@ def daily_card_header(card_name_html: str, is_reversed: bool) -> str:
     return f"🃏 <b>Карта дня: {card_name_html}</b>{position}"
 
 
-# Placeholders until stages 6–7.
+BUTTON_SUBSCRIBE = "🔔 Подписаться"
+BUTTON_UNSUBSCRIBE = "🔕 Отписаться"
+
+
+def subscription_status(is_subscribed: bool, broadcast_time: time) -> str:
+    at = f"{broadcast_time.hour}:{broadcast_time.minute:02d}"
+    if is_subscribed:
+        return f"Подписка включена ✅ Карта дня будет приходить каждый день в {at}."
+    return (
+        "Подписка выключена. Включи и карта дня будет приходить сама "
+        f"каждый день в {at}."
+    )
+
+
+# Placeholder until stage 7.
 SPREAD_SOON = "🔮 Расклады скоро появятся — карты ещё раскладываются ✨"
-SUBSCRIPTION_SOON = "🔔 Подписка на ежедневную карту скоро появится ✨"
 
 # Shown in Telegram before the user presses "Start" (up to 512 characters).
 BOT_DESCRIPTION = (
