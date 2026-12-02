@@ -6,8 +6,9 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from bot.ai import build_ai_client
 from bot.bot_profile import update_bot_profile
-from bot.config import get_bot_settings, get_database_settings
+from bot.config import AISettings, get_bot_settings, get_database_settings
 from bot.db import create_engine, create_session_factory
 from bot.handlers import build_router
 from bot.middlewares import DbSessionMiddleware, UserMiddleware
@@ -41,13 +42,14 @@ async def main() -> None:
 
     engine = create_engine(get_database_settings().url)
     session_factory = create_session_factory(engine)
+    ai = build_ai_client(AISettings())
 
     bot = Bot(
         token=settings.bot_token.get_secret_value(),
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
-    # Workflow data: handlers can ask for `settings` as an argument.
-    dispatcher = Dispatcher(settings=settings)
+    # Workflow data: handlers can ask for `settings` and `ai` as arguments.
+    dispatcher = Dispatcher(settings=settings, ai=ai)
     # Outer middlewares run for every update, in this order: session first, then the user.
     dispatcher.update.outer_middleware(DbSessionMiddleware(session_factory))
     dispatcher.update.outer_middleware(UserMiddleware())
@@ -59,6 +61,7 @@ async def main() -> None:
         await dispatcher.start_polling(bot)
     finally:
         await bot.session.close()
+        await ai.close()
         await engine.dispose()
 
 

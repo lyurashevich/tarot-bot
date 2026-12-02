@@ -7,11 +7,12 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.clock import today
-from bot.daily_card_message import CAPTION_LIMIT, build_daily_card_message, visible_length
+from bot.daily_card_message import build_daily_card_message
 from bot.db.models import Card, CardDescription, DailyCard, DailyCardSource, Deck, DeckCardImage
 from bot.services.daily_card import draw_daily_card
 from bot.services.deck import find_missing_content, get_card_content
 from bot.services.users import register_user
+from bot.telegram_text import CAPTION_LIMIT, visible_length
 
 MINSK = ZoneInfo("Europe/Minsk")
 DAY = date(2026, 11, 23)

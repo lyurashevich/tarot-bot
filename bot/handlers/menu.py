@@ -1,14 +1,9 @@
-from aiogram import F, Router
+from aiogram import Router
 from aiogram.types import Message
 
 from bot import keyboards, texts
 
 router = Router(name="menu")
-
-
-@router.message(F.text == texts.BUTTON_SPREAD)
-async def handle_spread(message: Message) -> None:
-    await message.answer(texts.SPREAD_SOON)
 
 
 @router.message()

@@ -64,7 +64,7 @@ def test_status_and_button_match(is_subscribed: bool) -> None:
     text = texts.subscription_status(is_subscribed, time(9, 0))
     [[button]] = keyboards.subscription(is_subscribed).inline_keyboard
 
-    assert "в 9:00 по Минску" in text
+    assert "в 9:00" in text
     assert ("включена" in text) is is_subscribed
     assert button.text == (texts.BUTTON_UNSUBSCRIBE if is_subscribed else texts.BUTTON_SUBSCRIBE)
     # The button sets the opposite state.

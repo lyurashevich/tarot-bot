@@ -6,6 +6,7 @@ from datetime import time
 BUTTON_DAILY_CARD = "🃏 Карта дня"
 BUTTON_SPREAD = "🔮 Расклад"
 BUTTON_SUBSCRIPTION = "🔔 Подписка"
+MENU_BUTTONS = (BUTTON_DAILY_CARD, BUTTON_SPREAD, BUTTON_SUBSCRIPTION)
 
 WELCOME = (
     "Добро пожаловать в «Шёпот Арканов» 🌙\n"
@@ -40,14 +41,22 @@ def subscription_status(is_subscribed: bool, broadcast_time: time) -> str:
     at = f"{broadcast_time.hour}:{broadcast_time.minute:02d}"
     if is_subscribed:
         return f"Подписка включена ✅ Карта дня будет приходить каждый день в {at}."
-    return (
-        "Подписка выключена. Включи и карта дня будет приходить сама "
-        f"каждый день в {at}."
-    )
+    return f"Подписка выключена. Включи и карта дня будет приходить сама каждый день в {at}."
 
 
-# Placeholder until stage 7.
-SPREAD_SOON = "🔮 Расклады скоро появятся — карты ещё раскладываются ✨"
+SPREAD_ASK_QUESTION = (
+    "Задай вопрос, который тебя волнует, — одним сообщением.\n"
+    "Например: «Что мне ждать от новой работы?»"
+)
+SPREAD_QUESTION_TOO_SHORT = "Вопрос получился совсем коротким — расскажи чуть подробнее."
+SPREAD_QUESTION_TOO_LONG = "Вопрос получился длинным — постарайся уложиться в {limit} символов."
+SPREAD_TEXT_ONLY = "Напиши вопрос текстом, пожалуйста 🙏"
+SPREAD_IN_PROGRESS = "Вопрос принят ✨ Раскладываю карты — скоро будет ответ."
+SPREAD_BUSY = (
+    "Я ещё раскладываю карты для твоего прошлого вопроса 🔮 "
+    "Дождись ответа — и сможешь задать новый."
+)
+SPREAD_AI_UNAVAILABLE = "Карты сейчас молчат 😔 Попробуй задать вопрос чуть позже."
 
 # Shown in Telegram before the user presses "Start" (up to 512 characters).
 BOT_DESCRIPTION = (

@@ -1,0 +1,121 @@
+"""The three-card spread."""
+
+import logging
+import random
+import secrets
+from dataclasses import dataclass
+from enum import Enum
+
+from aiogram.types import InputMediaPhoto
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from bot.ai import AIClient
+from bot.ai.prompts import SpreadCard, spread_prompt
+from bot.db.models import Card, Deck, DeckCardImage
+from bot.telegram_text import html_paragraphs, split_into_messages
+
+QUESTION_MIN_LENGTH = 5
+QUESTION_MAX_LENGTH = 500
+
+
+class QuestionProblem(Enum):
+    TOO_SHORT = "too_short"
+    TOO_LONG = "too_long"
+
+
+def check_question(text: str) -> QuestionProblem | None:
+    """What is wrong with the question, if anything. Spaces around it do not count."""
+    length = len(text.strip())
+    if length < QUESTION_MIN_LENGTH:
+        return QuestionProblem.TOO_SHORT
+    if length > QUESTION_MAX_LENGTH:
+        return QuestionProblem.TOO_LONG
+    return None
+
+
+SPREAD_SIZE = 3
+
+_random = secrets.SystemRandom()
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class DrawnSpreadCard:
+    card: Card
+    is_reversed: bool
+    # The card's picture in the deck, already in the right position.
+    file_id: str
+
+
+async def draw_spread(
+    session: AsyncSession, *, deck_code: str, rng: random.Random = _random
+) -> list[DrawnSpreadCard] | None:
+    """Three different random cards, each upright or reversed 50/50, with their pictures.
+
+    The order is the order they were drawn in (and the order of the photos).
+    None if the deck lacks a picture for one of them: the deck is never silently
+    narrowed down to the cards that do have pictures.
+    """
+    card_ids = list(await session.scalars(select(Card.id).order_by(Card.id)))
+    drawn = [(card_id, rng.random() < 0.5) for card_id in rng.sample(card_ids, SPREAD_SIZE)]
+
+    rows = await session.execute(
+        select(Card, DeckCardImage.file_id_upright, DeckCardImage.file_id_reversed)
+        .join(DeckCardImage, DeckCardImage.card_id == Card.id)
+        .join(Deck, Deck.id == DeckCardImage.deck_id)
+        .where(Deck.code == deck_code, Card.id.in_([card_id for card_id, _ in drawn]))
+    )
+    found = {card.id: (card, upright, reversed_) for card, upright, reversed_ in rows}
+
+    missing = [card_id for card_id, _ in drawn if card_id not in found]
+    if missing:
+        logger.error("Deck %r has no images for cards with ids %s", deck_code, missing)
+        return None
+
+    result = []
+    for card_id, is_reversed in drawn:
+        card, upright, reversed_ = found[card_id]
+        result.append(DrawnSpreadCard(card, is_reversed, reversed_ if is_reversed else upright))
+    return result
+
+
+class ReadingsInProgress:
+    """Who is waiting for a reading right now: one spread at a time per user.
+
+    Kept in memory, like the question wait: a restart of the bot forgets it.
+    """
+
+    def __init__(self) -> None:
+        self._user_ids: set[int] = set()
+
+    def is_busy(self, user_id: int) -> bool:
+        return user_id in self._user_ids
+
+    def start(self, user_id: int) -> bool:
+        """Mark the user as busy. False if a reading for them is already under way."""
+        if user_id in self._user_ids:
+            return False
+        self._user_ids.add(user_id)
+        return True
+
+    def finish(self, user_id: int) -> None:
+        self._user_ids.discard(user_id)
+
+
+def spread_album(cards: list[DrawnSpreadCard]) -> list[InputMediaPhoto]:
+    """The cards as one Telegram album, in the order they were drawn, without captions."""
+    return [InputMediaPhoto(media=drawn.file_id) for drawn in cards]
+
+
+async def interpret_spread(ai: AIClient, question: str, cards: list[DrawnSpreadCard]) -> list[str]:
+    """The AI's reading of the spread as Telegram HTML messages (usually just one).
+
+    Raises AIUnavailableError when no AI provider answered.
+    """
+    spread_cards = [
+        SpreadCard(name=drawn.card.name_ru, is_reversed=drawn.is_reversed) for drawn in cards
+    ]
+    prompt = spread_prompt(question, spread_cards)
+    completion = await ai.generate(prompt)
+    return split_into_messages(html_paragraphs(completion.text))
