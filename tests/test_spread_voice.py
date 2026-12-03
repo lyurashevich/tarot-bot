@@ -48,10 +48,18 @@ def answered(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return questions
 
 
-def _state(current: str | None = spread.SpreadStates.waiting_for_question.state) -> AsyncMock:
-    """The chat state as it is after recognition."""
+_THREE_CARDS = {"kind": spread.SpreadKind.THREE_CARDS}
+
+
+def _state(
+    current: str | None = spread.SpreadStates.waiting_for_question.state,
+    data_after: dict = _THREE_CARDS,
+) -> AsyncMock:
+    """The chat state: asked for a three-card spread; `current` and `data_after` are
+    what it is after recognition."""
     state = AsyncMock()
     state.get_state.return_value = current
+    state.get_data.side_effect = [_THREE_CARDS, data_after]
     return state
 
 
@@ -118,6 +126,21 @@ async def test_voice_is_dropped_if_the_wait_was_cancelled_meanwhile(
     message = _voice_message(10)
 
     await _send(message, transcriber, state=_state(None))
+
+    message.answer.assert_not_awaited()
+    message.reply.assert_not_awaited()
+    assert answered == []
+
+
+async def test_voice_is_dropped_if_another_spread_was_chosen_meanwhile(
+    answered: list[str],
+) -> None:
+    # Asked for three cards, then "Да / Нет" pressed while the voice was being recognized:
+    # the wait is there again, but for a question that has not been asked yet.
+    message = _voice_message(10)
+    state = _state(data_after={"kind": spread.SpreadKind.YES_NO})
+
+    await _send(message, FakeTranscriber("Что меня ждёт в работе?"), state=state)
 
     message.answer.assert_not_awaited()
     message.reply.assert_not_awaited()

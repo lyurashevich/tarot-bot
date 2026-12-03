@@ -5,8 +5,9 @@ from datetime import time
 # Main menu buttons. Handlers match incoming messages against these exact strings.
 BUTTON_DAILY_CARD = "🃏 Карта дня"
 BUTTON_SPREAD = "🔮 Расклад"
+BUTTON_YES_NO = "✨ Да / Нет"
 BUTTON_SUBSCRIPTION = "🔔 Подписка"
-MENU_BUTTONS = (BUTTON_DAILY_CARD, BUTTON_SPREAD, BUTTON_SUBSCRIPTION)
+MENU_BUTTONS = (BUTTON_DAILY_CARD, BUTTON_SPREAD, BUTTON_YES_NO, BUTTON_SUBSCRIPTION)
 
 WELCOME = (
     "Добро пожаловать в «Шёпот Арканов» 🌙\n"
@@ -15,6 +16,7 @@ WELCOME = (
     "\n"
     "🃏 <b>Карта дня</b> — одна карта-подсказка на сегодня.\n"
     "🔮 <b>Расклад</b> — задай вопрос, и три карты ответят на него вместе.\n"
+    "✨ <b>Да / Нет</b> — короткий ответ одной картой.\n"
     "🔔 <b>Подписка</b> — карта дня будет приходить к тебе сама каждый день.\n"
     "\n"
     "<i>Трактовки карт — повод задуматься, а не руководство к действию.</i>\n"
@@ -31,6 +33,11 @@ SOMETHING_WENT_WRONG = "Что-то пошло не так 😔 Попробуй
 def daily_card_header(card_name_html: str, is_reversed: bool) -> str:
     position = " (перевёрнутая)" if is_reversed else ""
     return f"🃏 <b>Карта дня: {card_name_html}</b>{position}"
+
+
+def yes_no_header(card_name_html: str, is_reversed: bool) -> str:
+    position = " (перевёрнутая)" if is_reversed else ""
+    return f"✨ <b>{card_name_html}</b>{position}"
 
 
 BUTTON_SUBSCRIBE = "🔔 Подписаться"
@@ -59,6 +66,11 @@ VOICE_NOT_RECOGNIZED = (
 # {question} is escaped HTML.
 VOICE_HEARD = "Твой вопрос: «{question}»"
 SPREAD_IN_PROGRESS = "Вопрос принят ✨ Раскладываю карты — скоро будет ответ."
+YES_NO_ASK_QUESTION = (
+    "Задай вопрос, на который можно ответить «да» или «нет», — текстом или голосовым.\n"
+    "Например: «Стоит ли мне менять работу этой осенью?»"
+)
+YES_NO_IN_PROGRESS = "Вопрос принят ✨ Тяну карту — скоро будет ответ."
 SPREAD_BUSY = (
     "Я ещё раскладываю карты для твоего прошлого вопроса 🔮 "
     "Дождись ответа — и сможешь задать новый."
@@ -71,6 +83,7 @@ BOT_DESCRIPTION = (
     "\n"
     "🃏 Карта дня — одна подсказка на сегодня\n"
     "🔮 Расклад из трёх карт — ответ на твой вопрос\n"
+    "✨ Да / Нет — короткий ответ одной картой\n"
     "🔔 Ежедневная карта по подписке\n"
     "\n"
     "Нажми «Запустить», чтобы начать."

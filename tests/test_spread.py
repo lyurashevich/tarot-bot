@@ -148,6 +148,18 @@ async def test_unknown_deck_gives_no_spread(session: AsyncSession) -> None:
     assert await draw_spread(session, deck_code="no_such_deck") is None
 
 
+async def test_yes_no_spread_has_one_card_in_both_positions(session: AsyncSession) -> None:
+    await _add_deck(session)
+    rng = random.Random(11)
+
+    spreads = [
+        await draw_spread(session, deck_code="test_deck", size=1, rng=rng) for _ in range(50)
+    ]
+
+    assert all(len(cards) == 1 for cards in spreads)
+    assert {cards[0].is_reversed for cards in spreads} == {False, True}
+
+
 # --- spread_album -------------------------------------------------------------
 
 

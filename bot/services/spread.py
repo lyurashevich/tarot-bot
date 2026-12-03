@@ -1,5 +1,6 @@
-"""The three-card spread."""
+"""Spreads that answer a question: three cards, and yes/no with one card."""
 
+import html
 import logging
 import random
 import secrets
@@ -10,10 +11,11 @@ from aiogram.types import InputMediaPhoto
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from bot import texts
 from bot.ai import AIClient
-from bot.ai.prompts import SpreadCard, spread_prompt
+from bot.ai.prompts import SpreadCard, spread_prompt, yes_no_prompt
 from bot.db.models import Card, Deck, DeckCardImage
-from bot.telegram_text import html_paragraphs, split_into_messages
+from bot.telegram_text import fit_into_caption, html_paragraphs, split_into_messages
 
 QUESTION_MIN_LENGTH = 5
 QUESTION_MAX_LENGTH = 500
@@ -54,16 +56,20 @@ class DrawnSpreadCard:
 
 
 async def draw_spread(
-    session: AsyncSession, *, deck_code: str, rng: random.Random = _random
+    session: AsyncSession,
+    *,
+    deck_code: str,
+    size: int = SPREAD_SIZE,
+    rng: random.Random = _random,
 ) -> list[DrawnSpreadCard] | None:
-    """Three different random cards, each upright or reversed 50/50, with their pictures.
+    """`size` different random cards, each upright or reversed 50/50, with their pictures.
 
     The order is the order they were drawn in (and the order of the photos).
     None if the deck lacks a picture for one of them: the deck is never silently
     narrowed down to the cards that do have pictures.
     """
     card_ids = list(await session.scalars(select(Card.id).order_by(Card.id)))
-    drawn = [(card_id, rng.random() < 0.5) for card_id in rng.sample(card_ids, SPREAD_SIZE)]
+    drawn = [(card_id, rng.random() < 0.5) for card_id in rng.sample(card_ids, size)]
 
     rows = await session.execute(
         select(Card, DeckCardImage.file_id_upright, DeckCardImage.file_id_reversed)
@@ -124,3 +130,24 @@ async def interpret_spread(ai: AIClient, question: str, cards: list[DrawnSpreadC
     prompt = spread_prompt(question, spread_cards)
     completion = await ai.generate(prompt)
     return split_into_messages(html_paragraphs(completion.text))
+
+
+@dataclass(frozen=True)
+class YesNoAnswer:
+    """The yes/no answer as a photo of the card with a caption."""
+
+    caption: str
+    # Messages after the photo, if the answer did not fit into the caption (unlikely).
+    rest: list[str]
+
+
+async def interpret_yes_no(ai: AIClient, question: str, drawn: DrawnSpreadCard) -> YesNoAnswer:
+    """The AI's short answer to a yes/no question by one card, as Telegram HTML.
+
+    Raises AIUnavailableError when no AI provider answered.
+    """
+    card = SpreadCard(name=drawn.card.name_ru, is_reversed=drawn.is_reversed)
+    completion = await ai.generate(yes_no_prompt(question, card))
+    header = texts.yes_no_header(html.escape(drawn.card.name_ru, quote=False), drawn.is_reversed)
+    caption, rest = fit_into_caption(header, html_paragraphs(completion.text))
+    return YesNoAnswer(caption=caption, rest=split_into_messages(rest))

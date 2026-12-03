@@ -1,5 +1,5 @@
 from bot.ai.formatting import to_telegram_html
-from bot.ai.prompts import SpreadCard, card_description_prompt, spread_prompt
+from bot.ai.prompts import SpreadCard, card_description_prompt, spread_prompt, yes_no_prompt
 
 
 def test_card_description_prompt_has_card_and_position() -> None:
@@ -26,6 +26,15 @@ def test_spread_prompt_has_question_and_all_cards() -> None:
     assert "1. Шут — прямое положение" in prompt.user
     assert "2. Туз Кубков — перевёрнутое положение" in prompt.user
     assert "3. Смерть — прямое положение" in prompt.user
+    assert "самоубийств" in prompt.system  # crisis rule is in place
+
+
+def test_yes_no_prompt_has_question_and_card() -> None:
+    prompt = yes_no_prompt("  Он мне напишет?  ", SpreadCard("Башня", is_reversed=True))
+
+    assert "«Он мне напишет?»" in prompt.user
+    assert "Башня — перевёрнутое положение" in prompt.user
+    assert "да или нет" in prompt.system
     assert "самоубийств" in prompt.system  # crisis rule is in place
 
 

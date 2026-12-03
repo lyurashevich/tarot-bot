@@ -16,7 +16,10 @@ def main_menu() -> ReplyKeyboardMarkup:
                 KeyboardButton(text=texts.BUTTON_DAILY_CARD),
                 KeyboardButton(text=texts.BUTTON_SPREAD),
             ],
-            [KeyboardButton(text=texts.BUTTON_SUBSCRIPTION)],
+            [
+                KeyboardButton(text=texts.BUTTON_YES_NO),
+                KeyboardButton(text=texts.BUTTON_SUBSCRIPTION),
+            ],
         ],
         resize_keyboard=True,
         is_persistent=True,

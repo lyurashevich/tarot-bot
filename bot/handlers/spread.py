@@ -1,6 +1,7 @@
 import html
 import logging
 from contextlib import suppress
+from enum import StrEnum
 
 from aiogram import F, Router
 from aiogram.dispatcher.event.bases import SkipHandler
@@ -22,6 +23,7 @@ from bot.services.spread import (
     check_question,
     draw_spread,
     interpret_spread,
+    interpret_yes_no,
     spread_album,
 )
 
@@ -39,7 +41,13 @@ _readings = ReadingsInProgress()
 
 class SpreadStates(StatesGroup):
     # Kept in memory: after a restart of the bot the wait is simply forgotten.
+    # Which spread the question is for is kept in the state data under "kind".
     waiting_for_question = State()
+
+
+class SpreadKind(StrEnum):
+    THREE_CARDS = "three_cards"
+    YES_NO = "yes_no"
 
 
 _MENU_OR_COMMAND = F.text.in_(texts.MENU_BUTTONS) | F.text.startswith("/")
@@ -58,11 +66,26 @@ async def cancel_on_menu_or_command(message: Message, state: FSMContext) -> None
 
 @router.message(F.text == texts.BUTTON_SPREAD)
 async def handle_spread(message: Message, state: FSMContext) -> None:
+    await _wait_for_question(message, state, SpreadKind.THREE_CARDS, texts.SPREAD_ASK_QUESTION)
+
+
+@router.message(F.text == texts.BUTTON_YES_NO)
+async def handle_yes_no(message: Message, state: FSMContext) -> None:
+    await _wait_for_question(message, state, SpreadKind.YES_NO, texts.YES_NO_ASK_QUESTION)
+
+
+async def _wait_for_question(
+    message: Message, state: FSMContext, kind: SpreadKind, ask_text: str
+) -> None:
+    # One reading at a time, whatever the spread.
     if _readings.is_busy(message.chat.id):
         await message.answer(texts.SPREAD_BUSY)
         return
+    # Data first: a question can never see the waiting state without its kind,
+    # even with a storage where every call is a separate round trip.
+    await state.set_data({"kind": kind})
     await state.set_state(SpreadStates.waiting_for_question)
-    await message.answer(texts.SPREAD_ASK_QUESTION)
+    await message.answer(ask_text)
 
 
 @router.message(SpreadStates.waiting_for_question, F.text, ~_MENU_OR_COMMAND)
@@ -99,6 +122,8 @@ async def handle_voice_question(
         await message.answer(texts.SPREAD_BUSY)
         return
 
+    # Which spread the question is for, to make sure it is still the same after recognition.
+    asked_for = await state.get_data()
     try:
         async with ChatActionSender.typing(bot=message.bot, chat_id=message.chat.id):
             audio = await message.bot.download(message.voice)
@@ -109,8 +134,12 @@ async def handle_voice_question(
         logger.exception("Could not recognize a voice message")
         question = ""
     # Recognition takes a while: meanwhile the user may have pressed a menu button
-    # or sent a command, which cancelled the wait. Then the voice question is dropped.
-    if await state.get_state() != SpreadStates.waiting_for_question.state:
+    # or sent a command, which cancelled the wait, or switched to another spread.
+    # Then the voice question is dropped: it was asked for something else.
+    if (
+        await state.get_state() != SpreadStates.waiting_for_question.state
+        or await state.get_data() != asked_for
+    ):
         return
     if not question or len(question) > VOICE_TEXT_MAX_LENGTH:
         await message.answer(texts.VOICE_NOT_RECOGNIZED)
@@ -141,8 +170,12 @@ async def _answer_question(
                 await message.answer(texts.SPREAD_BUSY)
                 return
             try:
+                kind = (await state.get_data()).get("kind", SpreadKind.THREE_CARDS)
                 await state.clear()
-                await _read_spread(message, question, session, settings, ai)
+                if kind == SpreadKind.YES_NO:
+                    await _read_yes_no(message, question, session, settings, ai)
+                else:
+                    await _read_spread(message, question, session, settings, ai)
             finally:
                 _readings.finish(message.chat.id)
 
@@ -183,6 +216,46 @@ async def _read_spread(
             await message.answer(texts.SOMETHING_WENT_WRONG)
             return
         for part in reading:
+            await message.answer(part)
+    finally:
+        with suppress(TelegramBadRequest):  # already deleted by the user
+            await waiting.delete()
+
+
+async def _read_yes_no(
+    message: Message,
+    question: str,
+    session: AsyncSession,
+    settings: BotSettings,
+    ai: AIClient,
+) -> None:
+    """Draw one card, ask the AI, send the card with the answer in its caption."""
+    # Shown while the card is read; deleted once the answer (or an error) is sent.
+    waiting = await message.reply(texts.YES_NO_IN_PROGRESS)
+    try:
+        cards = await draw_spread(session, deck_code=settings.default_deck_code, size=1)
+        if cards is None:
+            await message.answer(texts.SOMETHING_WENT_WRONG)
+            return
+        [drawn] = cards
+        # Nothing to write: no database connection is held while the AI thinks.
+        await session.commit()
+
+        try:
+            async with ChatActionSender.typing(bot=message.bot, chat_id=message.chat.id):
+                answer = await interpret_yes_no(ai, question, drawn)
+        except AIUnavailableError:
+            await message.answer(texts.SPREAD_AI_UNAVAILABLE)
+            return
+
+        try:
+            await message.answer_photo(drawn.file_id, caption=answer.caption)
+        except TelegramBadRequest:
+            # E.g. a broken picture in the deck: no answer without the card.
+            logger.exception("Could not send the yes/no card")
+            await message.answer(texts.SOMETHING_WENT_WRONG)
+            return
+        for part in answer.rest:
             await message.answer(part)
     finally:
         with suppress(TelegramBadRequest):  # already deleted by the user

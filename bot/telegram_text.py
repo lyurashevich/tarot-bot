@@ -32,6 +32,20 @@ def html_paragraphs(text: str) -> list[str]:
     ]
 
 
+def fit_into_caption(header: str, paragraphs: list[str]) -> tuple[str, list[str]]:
+    """A photo caption: the header and as many paragraphs as fit, plus the paragraphs left over.
+
+    Split only between paragraphs, so the caption may stay shorter than the limit.
+    """
+    caption = header
+    for index, paragraph in enumerate(paragraphs):
+        candidate = f"{caption}\n\n{paragraph}"
+        if visible_length(candidate) > CAPTION_LIMIT:
+            return caption, paragraphs[index:]
+        caption = candidate
+    return caption, []
+
+
 def split_into_messages(paragraphs: list[str], limit: int = MESSAGE_LIMIT) -> list[str]:
     """Pack paragraphs into as few messages as possible, each within `limit`."""
     messages: list[str] = []

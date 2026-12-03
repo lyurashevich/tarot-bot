@@ -2,8 +2,8 @@ import pytest
 
 from bot.ai import AIUnavailableError, Completion, Prompt
 from bot.db.models import Arcana, Card
-from bot.services.spread import DrawnSpreadCard, interpret_spread
-from bot.telegram_text import MESSAGE_LIMIT, visible_length
+from bot.services.spread import DrawnSpreadCard, interpret_spread, interpret_yes_no
+from bot.telegram_text import CAPTION_LIMIT, MESSAGE_LIMIT, visible_length
 
 
 class FakeAI:
@@ -59,3 +59,45 @@ async def test_ai_failure_reaches_the_caller() -> None:
 
     with pytest.raises(AIUnavailableError):
         await interpret_spread(ai, "вопрос", CARDS)
+
+
+# --- yes/no -------------------------------------------------------------------
+
+
+async def test_yes_no_prompt_has_question_and_card() -> None:
+    ai = FakeAI("Ответ")
+
+    await interpret_yes_no(ai, "  Он мне напишет?  ", _drawn("Луна", True))
+
+    [prompt] = ai.prompts
+    assert "«Он мне напишет?»" in prompt.user
+    assert "Луна — перевёрнутое положение" in prompt.user
+
+
+async def test_yes_no_answer_is_a_caption_under_the_card_name() -> None:
+    ai = FakeAI("**Скорее да.** Карта <за> тебя.\n\nСовет.")
+
+    answer = await interpret_yes_no(ai, "вопрос", _drawn("Сила & Мощь", True))
+
+    assert answer.caption == (
+        "✨ <b>Сила &amp; Мощь</b> (перевёрнутая)\n\n"
+        "<b>Скорее да.</b> Карта &lt;за&gt; тебя.\n\nСовет."
+    )
+    assert answer.rest == []
+
+
+async def test_yes_no_answer_too_long_for_a_caption_goes_on_in_a_message() -> None:
+    ai = FakeAI("Первый абзац.\n\n" + "слово " * 300)  # second paragraph ~1800 characters
+
+    answer = await interpret_yes_no(ai, "вопрос", _drawn("Звезда", False))
+
+    assert answer.caption == "✨ <b>Звезда</b>\n\nПервый абзац."
+    assert len(answer.rest) == 1
+    assert visible_length(answer.caption) <= CAPTION_LIMIT
+
+
+async def test_yes_no_ai_failure_reaches_the_caller() -> None:
+    ai = FakeAI(AIUnavailableError("no provider answered"))
+
+    with pytest.raises(AIUnavailableError):
+        await interpret_yes_no(ai, "вопрос", _drawn("Звезда", False))
