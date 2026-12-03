@@ -47,10 +47,19 @@ def answered(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return questions
 
 
-async def _send(message: MagicMock, transcriber: FakeTranscriber) -> None:
+def _state(current: str | None = spread.SpreadStates.waiting_for_question.state) -> AsyncMock:
+    """The chat state as it is after recognition."""
+    state = AsyncMock()
+    state.get_state.return_value = current
+    return state
+
+
+async def _send(
+    message: MagicMock, transcriber: FakeTranscriber, state: AsyncMock | None = None
+) -> None:
     await spread.handle_voice_question(
         message,
-        state=AsyncMock(),
+        state=state or _state(),
         session=AsyncMock(),
         settings=MagicMock(),
         ai=MagicMock(),
@@ -94,6 +103,24 @@ async def test_recognized_question_is_shown_and_answered(answered: list[str]) ->
 
     message.reply.assert_awaited_once_with("Твой вопрос: «Стоит ли менять работу?»")
     assert answered == ["Стоит ли менять работу?"]
+
+
+@pytest.mark.parametrize(
+    "transcriber",
+    [FakeTranscriber("Стоит ли менять работу?"), FakeTranscriber("")],
+    ids=["recognized", "nothing-said"],
+)
+async def test_voice_is_dropped_if_the_wait_was_cancelled_meanwhile(
+    transcriber: FakeTranscriber, answered: list[str]
+) -> None:
+    # E.g. "Карта дня" pressed while the voice message was being recognized.
+    message = _voice_message(10)
+
+    await _send(message, transcriber, state=_state(None))
+
+    message.answer.assert_not_awaited()
+    message.reply.assert_not_awaited()
+    assert answered == []
 
 
 async def test_shown_question_is_escaped(answered: list[str]) -> None:

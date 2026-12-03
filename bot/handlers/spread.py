@@ -105,6 +105,10 @@ async def handle_voice_question(
         # whatever the cause, the user can only try again or type the question.
         logger.exception("Could not recognize a voice message")
         question = ""
+    # Recognition takes a while: meanwhile the user may have pressed a menu button
+    # or sent a command, which cancelled the wait. Then the voice question is dropped.
+    if await state.get_state() != SpreadStates.waiting_for_question.state:
+        return
     if not question:
         await message.answer(texts.VOICE_NOT_RECOGNIZED)
         return
