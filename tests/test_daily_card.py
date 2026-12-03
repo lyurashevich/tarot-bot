@@ -8,8 +8,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.clock import today
 from bot.daily_card_message import build_daily_card_message
-from bot.db.models import Card, CardDescription, DailyCard, DailyCardSource, Deck, DeckCardImage
-from bot.services.daily_card import draw_daily_card
+from bot.db.models import (
+    Card,
+    CardDescription,
+    DailyCard,
+    DailyCardSource,
+    Deck,
+    DeckCardImage,
+    User,
+)
+from bot.services.daily_card import IssueResult, draw_daily_card, issue_daily_card
 from bot.services.deck import find_missing_content, get_card_content
 from bot.services.users import register_user
 from bot.telegram_text import CAPTION_LIMIT, visible_length
@@ -183,3 +191,112 @@ def test_long_description_continues_in_a_second_message() -> None:
 def test_visible_length_counts_like_telegram() -> None:
     # Tags do not count, entities count as one character, emoji as two UTF-16 units.
     assert visible_length("<b>a&amp;b</b> 🃏") == 6
+
+
+# --- issue_daily_card ---------------------------------------------------------
+
+
+class FakeBot:
+    """Remembers what would have been sent; `fail` makes sending the photo raise it."""
+
+    def __init__(self, fail: Exception | None = None) -> None:
+        self.sent: list[tuple] = []
+        self._fail = fail
+
+    async def send_photo(self, chat_id: int, photo: str, *, caption: str) -> None:
+        if self._fail is not None:
+            raise self._fail
+        self.sent.append(("photo", chat_id, photo, caption))
+
+    async def send_message(self, chat_id: int, text: str) -> None:
+        self.sent.append(("message", chat_id, text))
+
+
+async def _add_full_deck(session: AsyncSession, *, with_descriptions: bool = True) -> None:
+    """A deck with pictures "<code>-up" / "<code>-down" (and descriptions) for every card."""
+    deck = Deck(code="test_deck", name="Тестовая")
+    session.add(deck)
+    await session.flush()
+    for card in await session.scalars(select(Card)):
+        session.add(
+            DeckCardImage(
+                deck_id=deck.id,
+                card_id=card.id,
+                file_id_upright=f"{card.code}-up",
+                file_id_reversed=f"{card.code}-down",
+            )
+        )
+        if with_descriptions:
+            for is_reversed in (False, True):
+                session.add(
+                    CardDescription(card_id=card.id, is_reversed=is_reversed, text="Описание.")
+                )
+    await session.flush()
+
+
+async def _issue(session: AsyncSession, bot: FakeBot, user_id: int, seed: int = 1) -> IssueResult:
+    return await issue_daily_card(
+        session,
+        bot,
+        user=await session.get_one(User, user_id),
+        deck_code="test_deck",
+        issue_date=DAY,
+        source=DailyCardSource.MANUAL,
+        rng=random.Random(seed),
+    )
+
+
+async def test_issue_sends_the_photo_and_stores_the_card(
+    session: AsyncSession, user_id: int
+) -> None:
+    await _add_full_deck(session)
+    bot = FakeBot()
+
+    result = await _issue(session, bot, user_id)
+
+    stored = await session.scalar(select(DailyCard).where(DailyCard.user_id == user_id))
+    card = await session.get_one(Card, stored.card_id)
+    suffix = "down" if stored.is_reversed else "up"
+    assert result is IssueResult.SENT
+    [(kind, chat_id, photo, caption)] = bot.sent
+    assert (kind, chat_id, photo) == ("photo", 7_100_000_001, f"{card.code}-{suffix}")
+    assert card.name_ru in caption
+
+
+async def test_issue_twice_a_day_sends_nothing_the_second_time(
+    session: AsyncSession, user_id: int
+) -> None:
+    await _add_full_deck(session)
+    await _issue(session, FakeBot(), user_id, seed=1)
+    bot = FakeBot()
+
+    result = await _issue(session, bot, user_id, seed=2)
+
+    assert result is IssueResult.ALREADY_HAD
+    assert bot.sent == []
+    assert await _count_daily_cards(session) == 1
+
+
+async def test_issue_without_content_sends_and_stores_nothing(
+    session: AsyncSession, user_id: int
+) -> None:
+    await _add_full_deck(session, with_descriptions=False)
+    bot = FakeBot()
+
+    result = await _issue(session, bot, user_id)
+
+    assert result is IssueResult.NO_CONTENT
+    assert bot.sent == []
+    assert await _count_daily_cards(session) == 0
+
+
+async def test_card_is_not_stored_when_telegram_refuses_the_photo(
+    session: AsyncSession, user_id: int
+) -> None:
+    await _add_full_deck(session)
+
+    with pytest.raises(RuntimeError):
+        await _issue(session, FakeBot(fail=RuntimeError("blocked")), user_id)
+    await session.rollback()  # what closing the session without a commit does
+
+    assert await _count_daily_cards(session) == 0

@@ -1,17 +1,23 @@
 """Issuing the card of the day: at most one per user per day."""
 
+import logging
 import random
 import secrets
 from dataclasses import dataclass
 from datetime import date
+from enum import Enum
 
+from aiogram import Bot
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from bot.db.models import Card, DailyCard, DailyCardSource
+from bot.daily_card_message import build_daily_card_message
+from bot.db.models import Card, DailyCard, DailyCardSource, User
+from bot.services.deck import get_card_content
 
 _random = secrets.SystemRandom()
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -61,3 +67,55 @@ async def draw_daily_card(
     return DrawnCard(
         await session.get_one(Card, existing.card_id), existing.is_reversed, is_new=False
     )
+
+
+class IssueResult(Enum):
+    SENT = "sent"
+    # The user already had a card for that day: nothing is sent.
+    ALREADY_HAD = "already_had"
+    # The deck lacks the card's picture or description: nothing is sent or stored.
+    NO_CONTENT = "no_content"
+
+
+async def issue_daily_card(
+    session: AsyncSession,
+    bot: Bot,
+    *,
+    user: User,
+    deck_code: str,
+    issue_date: date,
+    source: DailyCardSource,
+    rng: random.Random = _random,
+) -> IssueResult:
+    """Draw the user's card of the day and send it to them: the same for the button and
+    the broadcast.
+
+    Telegram errors (e.g. the user blocked the bot) are not caught: the session is then
+    left without a commit, so the card is not counted as issued.
+    """
+    drawn = await draw_daily_card(
+        session, user_id=user.id, issue_date=issue_date, source=source, rng=rng
+    )
+    if not drawn.is_new:
+        return IssueResult.ALREADY_HAD
+
+    content = await get_card_content(
+        session, deck_code=deck_code, card_id=drawn.card.id, is_reversed=drawn.is_reversed
+    )
+    if content is None:
+        # Logged before the rollback: after it the card object can no longer be read.
+        logger.error(
+            "No image or description for %s (reversed=%s) in deck %r",
+            drawn.card.code,
+            drawn.is_reversed,
+            deck_code,
+        )
+        await session.rollback()  # do not count a card the user never saw
+        return IssueResult.NO_CONTENT
+
+    message = build_daily_card_message(drawn.card.name_ru, drawn.is_reversed, content.description)
+    await bot.send_photo(user.telegram_id, content.file_id, caption=message.caption)
+    await session.commit()
+    if message.rest:
+        await bot.send_message(user.telegram_id, message.rest)
+    return IssueResult.SENT
