@@ -8,11 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from bot.ai import build_ai_client
 from bot.bot_profile import update_bot_profile
-from bot.config import AISettings, get_bot_settings, get_database_settings
+from bot.config import AISettings, SpeechSettings, get_bot_settings, get_database_settings
 from bot.db import create_engine, create_session_factory
 from bot.handlers import build_router
 from bot.middlewares import DbSessionMiddleware, UserMiddleware
 from bot.services.deck import find_missing_content
+from bot.services.speech import Transcriber
 
 logger = logging.getLogger(__name__)
 
@@ -43,13 +44,15 @@ async def main() -> None:
     engine = create_engine(get_database_settings().url)
     session_factory = create_session_factory(engine)
     ai = build_ai_client(AISettings())
+    # Loaded before polling starts, so that the first voice message does not wait for it.
+    transcriber = await asyncio.to_thread(Transcriber.load, SpeechSettings())
 
     bot = Bot(
         token=settings.bot_token.get_secret_value(),
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
-    # Workflow data: handlers can ask for `settings` and `ai` as arguments.
-    dispatcher = Dispatcher(settings=settings, ai=ai)
+    # Workflow data: handlers can ask for `settings`, `ai` and `transcriber` as arguments.
+    dispatcher = Dispatcher(settings=settings, ai=ai, transcriber=transcriber)
     # Outer middlewares run for every update, in this order: session first, then the user.
     dispatcher.update.outer_middleware(DbSessionMiddleware(session_factory))
     dispatcher.update.outer_middleware(UserMiddleware())

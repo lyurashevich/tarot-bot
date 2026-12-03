@@ -1,0 +1,138 @@
+"""A spread question asked as a voice message."""
+
+import io
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from bot import texts
+from bot.handlers import spread
+
+
+class FakeTranscriber:
+    def __init__(self, text: str = "", error: Exception | None = None) -> None:
+        self.text = text
+        self.error = error
+        self.calls = 0
+
+    async def transcribe(self, audio) -> str:
+        self.calls += 1
+        if self.error:
+            raise self.error
+        return self.text
+
+
+def _voice_message(duration: int) -> MagicMock:
+    message = MagicMock()
+    message.chat.id = 1
+    message.voice = SimpleNamespace(duration=duration, file_id="voice-1")
+    message.answer = AsyncMock()
+    message.reply = AsyncMock()
+    # ChatActionSender sends "typing…" through the bot, the file is downloaded through it too.
+    message.bot = AsyncMock()
+    message.bot.download.return_value = io.BytesIO(b"ogg")
+    return message
+
+
+@pytest.fixture
+def answered(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Questions passed on to the usual question check and reading."""
+    questions = []
+
+    async def fake_answer_question(message, question, *args) -> None:
+        questions.append(question)
+
+    monkeypatch.setattr(spread, "_answer_question", fake_answer_question)
+    return questions
+
+
+async def _send(message: MagicMock, transcriber: FakeTranscriber) -> None:
+    await spread.handle_voice_question(
+        message,
+        state=AsyncMock(),
+        session=AsyncMock(),
+        settings=MagicMock(),
+        ai=MagicMock(),
+        transcriber=transcriber,
+    )
+
+
+@pytest.mark.parametrize(
+    ("duration", "reply"),
+    [
+        (1, texts.VOICE_TOO_SHORT),
+        (61, texts.VOICE_TOO_LONG.format(limit=spread.VOICE_MAX_SECONDS)),
+    ],
+    ids=["too-short", "too-long"],
+)
+async def test_voice_of_wrong_length_is_not_downloaded(
+    duration: int, reply: str, answered: list[str]
+) -> None:
+    message = _voice_message(duration)
+    transcriber = FakeTranscriber("вопрос")
+
+    await _send(message, transcriber)
+
+    message.answer.assert_awaited_once_with(reply)
+    message.bot.download.assert_not_awaited()
+    assert transcriber.calls == 0
+    assert answered == []
+
+
+@pytest.mark.parametrize("duration", [2, 60])
+async def test_voice_at_the_limits_is_recognized(duration: int, answered: list[str]) -> None:
+    await _send(_voice_message(duration), FakeTranscriber("Что меня ждёт в работе?"))
+
+    assert answered == ["Что меня ждёт в работе?"]
+
+
+async def test_recognized_question_is_shown_and_answered(answered: list[str]) -> None:
+    message = _voice_message(10)
+
+    await _send(message, FakeTranscriber("Стоит ли менять работу?"))
+
+    message.reply.assert_awaited_once_with("Твой вопрос: «Стоит ли менять работу?»")
+    assert answered == ["Стоит ли менять работу?"]
+
+
+async def test_shown_question_is_escaped(answered: list[str]) -> None:
+    message = _voice_message(10)
+
+    await _send(message, FakeTranscriber("a < b & c"))
+
+    message.reply.assert_awaited_once_with("Твой вопрос: «a &lt; b &amp; c»")
+    assert answered == ["a < b & c"]  # the AI gets the text as it was said
+
+
+@pytest.mark.parametrize(
+    "transcriber",
+    [FakeTranscriber(""), FakeTranscriber(error=ValueError("broken file"))],
+    ids=["nothing-said", "error"],
+)
+async def test_unrecognized_voice_asks_to_try_again(
+    transcriber: FakeTranscriber, answered: list[str]
+) -> None:
+    message = _voice_message(10)
+
+    await _send(message, transcriber)
+
+    message.answer.assert_awaited_once_with(texts.VOICE_NOT_RECOGNIZED)
+    message.reply.assert_not_awaited()
+    assert answered == []
+
+
+async def test_voice_is_not_recognized_while_a_reading_is_in_progress(
+    answered: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    readings = spread.ReadingsInProgress()
+    readings.start(1)
+    monkeypatch.setattr(spread, "_readings", readings)
+    message = _voice_message(10)
+    transcriber = FakeTranscriber("вопрос")
+
+    await _send(message, transcriber)
+
+    message.answer.assert_awaited_once_with(texts.SPREAD_BUSY)
+    assert transcriber.calls == 0
+    assert answered == []

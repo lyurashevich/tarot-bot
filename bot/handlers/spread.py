@@ -1,3 +1,4 @@
+import html
 import logging
 from contextlib import suppress
 
@@ -13,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from bot import texts
 from bot.ai import AIClient, AIUnavailableError
 from bot.config import BotSettings
+from bot.services.speech import Transcriber
 from bot.services.spread import (
     QUESTION_MAX_LENGTH,
     QuestionProblem,
@@ -22,6 +24,10 @@ from bot.services.spread import (
     interpret_spread,
     spread_album,
 )
+
+# A spoken question of up to 500 characters takes 30-40 seconds; the rest is a margin.
+VOICE_MIN_SECONDS = 2
+VOICE_MAX_SECONDS = 60
 
 router = Router(name="spread")
 logger = logging.getLogger(__name__)
@@ -64,7 +70,59 @@ async def handle_question(
     settings: BotSettings,
     ai: AIClient,
 ) -> None:
-    match check_question(message.text):
+    await _answer_question(message, message.text, state, session, settings, ai)
+
+
+@router.message(SpreadStates.waiting_for_question, F.voice)
+async def handle_voice_question(
+    message: Message,
+    state: FSMContext,
+    session: AsyncSession,
+    settings: BotSettings,
+    ai: AIClient,
+    transcriber: Transcriber,
+) -> None:
+    """A question as a voice message: recognize it, show the text, then as a typed question."""
+    # Checked before downloading: Telegram tells the length of the voice message.
+    duration = message.voice.duration
+    if duration < VOICE_MIN_SECONDS:
+        await message.answer(texts.VOICE_TOO_SHORT)
+        return
+    if duration > VOICE_MAX_SECONDS:
+        await message.answer(texts.VOICE_TOO_LONG.format(limit=VOICE_MAX_SECONDS))
+        return
+    # Not worth recognizing a question that cannot be read now anyway.
+    if _readings.is_busy(message.chat.id):
+        await message.answer(texts.SPREAD_BUSY)
+        return
+
+    try:
+        async with ChatActionSender.typing(bot=message.bot, chat_id=message.chat.id):
+            audio = await message.bot.download(message.voice)
+            question = await transcriber.transcribe(audio)
+    except Exception:
+        # Download or decoding failed (a broken file, Telegram unavailable...):
+        # whatever the cause, the user can only try again or type the question.
+        logger.exception("Could not recognize a voice message")
+        question = ""
+    if not question:
+        await message.answer(texts.VOICE_NOT_RECOGNIZED)
+        return
+
+    await message.reply(texts.VOICE_HEARD.format(question=html.escape(question)))
+    await _answer_question(message, question, state, session, settings, ai)
+
+
+async def _answer_question(
+    message: Message,
+    question: str,
+    state: FSMContext,
+    session: AsyncSession,
+    settings: BotSettings,
+    ai: AIClient,
+) -> None:
+    """Check the question (typed or recognized) and read the spread for it."""
+    match check_question(question):
         case QuestionProblem.TOO_SHORT:
             await message.answer(texts.SPREAD_QUESTION_TOO_SHORT)
         case QuestionProblem.TOO_LONG:
@@ -76,13 +134,17 @@ async def handle_question(
                 return
             try:
                 await state.clear()
-                await _read_spread(message, session, settings, ai)
+                await _read_spread(message, question, session, settings, ai)
             finally:
                 _readings.finish(message.chat.id)
 
 
 async def _read_spread(
-    message: Message, session: AsyncSession, settings: BotSettings, ai: AIClient
+    message: Message,
+    question: str,
+    session: AsyncSession,
+    settings: BotSettings,
+    ai: AIClient,
 ) -> None:
     """Draw the cards, ask the AI, send the album and the reading."""
     # Shown while the cards are read; deleted once the answer (or an error) is sent.
@@ -99,7 +161,7 @@ async def _read_spread(
         try:
             # "typing…" in the chat, renewed every few seconds until the answer is ready.
             async with ChatActionSender.typing(bot=message.bot, chat_id=message.chat.id):
-                reading = await interpret_spread(ai, message.text, cards)
+                reading = await interpret_spread(ai, question, cards)
         except AIUnavailableError:
             await message.answer(texts.SPREAD_AI_UNAVAILABLE)
             return
@@ -121,5 +183,5 @@ async def _read_spread(
 
 @router.message(SpreadStates.waiting_for_question, ~F.text)
 async def handle_not_text(message: Message) -> None:
-    """A photo, sticker, voice message... while a question is awaited."""
+    """A photo, sticker, video note... while a question is awaited."""
     await message.answer(texts.SPREAD_TEXT_ONLY)
