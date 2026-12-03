@@ -38,6 +38,11 @@ def test_check_question(text: str, expected: QuestionProblem | None) -> None:
     assert check_question(text) is expected
 
 
+def test_question_without_upper_limit() -> None:
+    assert check_question("а" * 2000, max_length=None) is None
+    assert check_question("абвг", max_length=None) is QuestionProblem.TOO_SHORT
+
+
 # --- routing while a question is awaited ------------------------------------
 
 

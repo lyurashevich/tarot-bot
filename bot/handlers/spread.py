@@ -25,9 +25,12 @@ from bot.services.spread import (
     spread_album,
 )
 
-# A spoken question of up to 500 characters takes 30-40 seconds; the rest is a margin.
+# A voice question is limited in seconds, not by the 500 characters of a typed one:
+# a minute of speech is up to ~1000 characters, still a fine size for the AI.
 VOICE_MIN_SECONDS = 2
 VOICE_MAX_SECONDS = 60
+# More than a minute of real speech can give: Whisper got stuck repeating a phrase.
+VOICE_TEXT_MAX_LENGTH = 1500
 
 router = Router(name="spread")
 logger = logging.getLogger(__name__)
@@ -109,12 +112,12 @@ async def handle_voice_question(
     # or sent a command, which cancelled the wait. Then the voice question is dropped.
     if await state.get_state() != SpreadStates.waiting_for_question.state:
         return
-    if not question:
+    if not question or len(question) > VOICE_TEXT_MAX_LENGTH:
         await message.answer(texts.VOICE_NOT_RECOGNIZED)
         return
 
     await message.reply(texts.VOICE_HEARD.format(question=html.escape(question)))
-    await _answer_question(message, question, state, session, settings, ai)
+    await _answer_question(message, question, state, session, settings, ai, max_length=None)
 
 
 async def _answer_question(
@@ -124,9 +127,10 @@ async def _answer_question(
     session: AsyncSession,
     settings: BotSettings,
     ai: AIClient,
+    max_length: int | None = QUESTION_MAX_LENGTH,
 ) -> None:
     """Check the question (typed or recognized) and read the spread for it."""
-    match check_question(question):
+    match check_question(question, max_length):
         case QuestionProblem.TOO_SHORT:
             await message.answer(texts.SPREAD_QUESTION_TOO_SHORT)
         case QuestionProblem.TOO_LONG:

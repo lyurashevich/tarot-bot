@@ -24,12 +24,17 @@ class QuestionProblem(Enum):
     TOO_LONG = "too_long"
 
 
-def check_question(text: str) -> QuestionProblem | None:
-    """What is wrong with the question, if anything. Spaces around it do not count."""
+def check_question(
+    text: str, max_length: int | None = QUESTION_MAX_LENGTH
+) -> QuestionProblem | None:
+    """What is wrong with the question, if anything. Spaces around it do not count.
+
+    `max_length=None`: no upper limit (a voice question is limited in seconds instead).
+    """
     length = len(text.strip())
     if length < QUESTION_MIN_LENGTH:
         return QuestionProblem.TOO_SHORT
-    if length > QUESTION_MAX_LENGTH:
+    if max_length is not None and length > max_length:
         return QuestionProblem.TOO_LONG
     return None
 

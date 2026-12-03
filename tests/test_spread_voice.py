@@ -40,7 +40,8 @@ def answered(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Questions passed on to the usual question check and reading."""
     questions = []
 
-    async def fake_answer_question(message, question, *args) -> None:
+    async def fake_answer_question(message, question, *args, max_length) -> None:
+        assert max_length is None  # not the 500 characters of a typed question
         questions.append(question)
 
     monkeypatch.setattr(spread, "_answer_question", fake_answer_question)
@@ -132,10 +133,24 @@ async def test_shown_question_is_escaped(answered: list[str]) -> None:
     assert answered == ["a < b & c"]  # the AI gets the text as it was said
 
 
+async def test_long_spoken_question_is_not_cut_by_the_character_limit(
+    answered: list[str],
+) -> None:
+    question = ("Что меня ждёт " * 60).strip()  # ~840 characters, a fast minute of speech
+
+    await _send(_voice_message(60), FakeTranscriber(question))
+
+    assert answered == [question]
+
+
 @pytest.mark.parametrize(
     "transcriber",
-    [FakeTranscriber(""), FakeTranscriber(error=ValueError("broken file"))],
-    ids=["nothing-said", "error"],
+    [
+        FakeTranscriber(""),
+        FakeTranscriber(error=ValueError("broken file")),
+        FakeTranscriber("Продолжение следует. " * 100),  # Whisper stuck on one phrase
+    ],
+    ids=["nothing-said", "error", "repeated-phrase"],
 )
 async def test_unrecognized_voice_asks_to_try_again(
     transcriber: FakeTranscriber, answered: list[str]
