@@ -91,6 +91,22 @@ class AISettings(BaseSettings):
         return [model.strip() for model in (value or "").split(",") if model.strip()]
 
 
+class SpeechSettings(BaseSettings):
+    """Speech recognition of voice messages with faster-whisper, locally on this machine."""
+
+    model_config = _ENV
+
+    # tiny, base, small, medium, large-v3...: bigger is more accurate, slower and heavier.
+    # Downloaded from Hugging Face on first use and cached in ~/.cache/huggingface.
+    whisper_model: str = "small"
+    whisper_device: str = "cpu"
+    # int8 is the fastest and lightest on a CPU with almost the same accuracy.
+    whisper_compute_type: str = "int8"
+    # Threads for one recognition; voice messages are recognized one at a time.
+    whisper_cpu_threads: int = 4
+    whisper_language: str = "ru"
+
+
 @lru_cache
 def get_database_settings() -> DatabaseSettings:
     return DatabaseSettings()

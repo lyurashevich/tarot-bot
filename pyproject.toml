@@ -6,6 +6,9 @@ dependencies = [
     "aiogram>=3.33.0",
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
+    # Used by faster-whisper to read audio; 1.2.1 breaks on av 19 (open() lost metadata_errors).
+    "av<19",
+    "faster-whisper>=1.2.1",
     "openai>=3.57.0",
     "pydantic-settings>=2.16.3",
     "sqlalchemy[asyncio]>=2.1.9",
