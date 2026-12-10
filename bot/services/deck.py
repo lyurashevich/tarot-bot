@@ -17,7 +17,10 @@ class CardContent:
 async def get_card_content(
     session: AsyncSession, *, deck_code: str, card_id: int, is_reversed: bool
 ) -> CardContent | None:
-    """The card's image in the deck and its description; None if either is missing."""
+    """The card's image in the deck and its description; None if either is missing.
+
+    None too for a deck with its own cards (Дриада...): the descriptions do not fit them.
+    """
     file_id_column = (
         DeckCardImage.file_id_reversed if is_reversed else DeckCardImage.file_id_upright
     )
@@ -31,7 +34,7 @@ async def get_card_content(
                 (CardDescription.card_id == DeckCardImage.card_id)
                 & (CardDescription.is_reversed == is_reversed),
             )
-            .where(Deck.code == deck_code, DeckCardImage.card_id == card_id)
+            .where(Deck.code == deck_code, Deck.for_daily_card, DeckCardImage.card_id == card_id)
         )
     ).first()
     return CardContent(file_id=row[0], description=row[1]) if row else None
@@ -54,3 +57,8 @@ async def find_missing_content(session: AsyncSession, deck_code: str) -> Missing
     )
     descriptions = await session.scalar(select(func.count()).select_from(CardDescription))
     return MissingContent(images=cards - images, descriptions=cards * 2 - descriptions)
+
+
+async def is_daily_card_deck(session: AsyncSession, deck_code: str) -> bool:
+    """Whether the deck exists and has the usual cards, fit for the card of the day."""
+    return bool(await session.scalar(select(Deck.for_daily_card).where(Deck.code == deck_code)))

@@ -53,6 +53,15 @@ class DrawnSpreadCard:
     is_reversed: bool
     # The card's picture in the deck, already in the right position.
     file_id: str
+    # The card's name in a deck with its own cards (Дриада, Адепт Монет); None: usual name.
+    own_name: str | None = None
+    # Set for a deck with its own cards: the AI reads them in the light of the deck.
+    deck_name: str | None = None
+
+    @property
+    def name(self) -> str:
+        """The name the user sees and the AI reads."""
+        return self.own_name or self.card.name_ru
 
 
 async def draw_spread(
@@ -72,12 +81,12 @@ async def draw_spread(
     drawn = [(card_id, rng.random() < 0.5) for card_id in rng.sample(card_ids, size)]
 
     rows = await session.execute(
-        select(Card, DeckCardImage.file_id_upright, DeckCardImage.file_id_reversed)
+        select(Card, DeckCardImage, Deck.name)
         .join(DeckCardImage, DeckCardImage.card_id == Card.id)
         .join(Deck, Deck.id == DeckCardImage.deck_id)
         .where(Deck.code == deck_code, Card.id.in_([card_id for card_id, _ in drawn]))
     )
-    found = {card.id: (card, upright, reversed_) for card, upright, reversed_ in rows}
+    found = {card.id: (card, image, deck_name) for card, image, deck_name in rows}
 
     missing = [card_id for card_id, _ in drawn if card_id not in found]
     if missing:
@@ -86,8 +95,16 @@ async def draw_spread(
 
     result = []
     for card_id, is_reversed in drawn:
-        card, upright, reversed_ = found[card_id]
-        result.append(DrawnSpreadCard(card, is_reversed, reversed_ if is_reversed else upright))
+        card, image, deck_name = found[card_id]
+        result.append(
+            DrawnSpreadCard(
+                card,
+                is_reversed,
+                image.file_id_reversed if is_reversed else image.file_id_upright,
+                own_name=image.card_name,
+                deck_name=deck_name if image.card_name else None,
+            )
+        )
     return result
 
 
@@ -119,15 +136,18 @@ def spread_album(cards: list[DrawnSpreadCard]) -> list[InputMediaPhoto]:
     return [InputMediaPhoto(media=drawn.file_id) for drawn in cards]
 
 
+def _own_deck_name(cards: list[DrawnSpreadCard]) -> str | None:
+    """The deck's name if it has its own cards; all cards of a spread are from one deck."""
+    return next((drawn.deck_name for drawn in cards if drawn.deck_name), None)
+
+
 async def interpret_spread(ai: AIClient, question: str, cards: list[DrawnSpreadCard]) -> list[str]:
     """The AI's reading of the spread as Telegram HTML messages (usually just one).
 
     Raises AIUnavailableError when no AI provider answered.
     """
-    spread_cards = [
-        SpreadCard(name=drawn.card.name_ru, is_reversed=drawn.is_reversed) for drawn in cards
-    ]
-    prompt = spread_prompt(question, spread_cards)
+    spread_cards = [SpreadCard(name=drawn.name, is_reversed=drawn.is_reversed) for drawn in cards]
+    prompt = spread_prompt(question, spread_cards, deck_name=_own_deck_name(cards))
     completion = await ai.generate(prompt)
     return split_into_messages(html_paragraphs(completion.text))
 
@@ -146,8 +166,8 @@ async def interpret_yes_no(ai: AIClient, question: str, drawn: DrawnSpreadCard) 
 
     Raises AIUnavailableError when no AI provider answered.
     """
-    card = SpreadCard(name=drawn.card.name_ru, is_reversed=drawn.is_reversed)
-    completion = await ai.generate(yes_no_prompt(question, card))
-    header = texts.yes_no_header(html.escape(drawn.card.name_ru, quote=False), drawn.is_reversed)
+    card = SpreadCard(name=drawn.name, is_reversed=drawn.is_reversed)
+    completion = await ai.generate(yes_no_prompt(question, card, deck_name=drawn.deck_name))
+    header = texts.yes_no_header(html.escape(drawn.name, quote=False), drawn.is_reversed)
     caption, rest = fit_into_caption(header, html_paragraphs(completion.text))
     return YesNoAnswer(caption=caption, rest=split_into_messages(rest))

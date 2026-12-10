@@ -102,6 +102,28 @@ _QUESTION_RULES = """\
 жизни — в экстренные службы.\
 """
 
+# Added for decks with their own cards (Дриада, Зеркало, Адепт Монет, Туз Желудей).
+_OWN_DECK_RULES = """\
+Колода:
+- Расклад сделан колодой со своими картами и названиями, она указана в сообщении. \
+Часть карт может не совпадать с классическим таро.
+- Трактуй каждую карту по её названию, по образу, который оно вызывает, по духу колоды \
+и по вопросу человека. Не подгоняй карту под классическую и не называй её классическим \
+именем.
+- Не пиши, что карта нестандартная или что ты её не знаешь: просто трактуй её уверенно.\
+"""
+
+
+def _system(*rules: str, deck_name: str | None) -> str:
+    parts = [_VOICE, *rules, _QUESTION_RULES]
+    if deck_name:
+        parts.append(_OWN_DECK_RULES)
+    return "\n\n".join(parts)
+
+
+def _deck_line(deck_name: str | None) -> str:
+    return f"Колода: {deck_name}\n\n" if deck_name else ""
+
 
 @dataclass(frozen=True)
 class SpreadCard:
@@ -120,22 +142,27 @@ def card_description_prompt(card_name: str, is_reversed: bool) -> Prompt:
     )
 
 
-def spread_prompt(question: str, cards: list[SpreadCard]) -> Prompt:
+def spread_prompt(question: str, cards: list[SpreadCard], deck_name: str | None = None) -> Prompt:
+    """`deck_name` only for a deck with its own cards: then the AI reads them by name."""
     card_lines = "\n".join(
         f"{index}. {card.name} — {_position(card.is_reversed)} положение"
         for index, card in enumerate(cards, start=1)
     )
     return Prompt(
-        system=f"{_VOICE}\n\n{_SPREAD_RULES}\n\n{_QUESTION_RULES}",
-        user=f"Вопрос человека:\n«{question.strip()}»\n\nВыпавшие карты:\n{card_lines}",
+        system=_system(_SPREAD_RULES, deck_name=deck_name),
+        user=(
+            f"Вопрос человека:\n«{question.strip()}»\n\n"
+            f"{_deck_line(deck_name)}Выпавшие карты:\n{card_lines}"
+        ),
     )
 
 
-def yes_no_prompt(question: str, card: SpreadCard) -> Prompt:
+def yes_no_prompt(question: str, card: SpreadCard, deck_name: str | None = None) -> Prompt:
+    """`deck_name` only for a deck with its own cards: then the AI reads them by name."""
     return Prompt(
-        system=f"{_VOICE}\n\n{_YES_NO_RULES}\n\n{_QUESTION_RULES}",
+        system=_system(_YES_NO_RULES, deck_name=deck_name),
         user=(
-            f"Вопрос человека:\n«{question.strip()}»\n\n"
+            f"Вопрос человека:\n«{question.strip()}»\n\n{_deck_line(deck_name)}"
             f"Выпавшая карта: {card.name} — {_position(card.is_reversed)} положение"
         ),
     )

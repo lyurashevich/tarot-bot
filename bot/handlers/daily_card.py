@@ -18,7 +18,7 @@ async def handle_daily_card(
         session,
         message.bot,
         user=user,
-        deck_code=settings.default_deck_code,
+        deck_code=settings.daily_card_deck_code,
         issue_date=clock.today(settings.timezone),
         source=DailyCardSource.MANUAL,
     )

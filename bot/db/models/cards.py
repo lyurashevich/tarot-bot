@@ -1,6 +1,6 @@
 from enum import StrEnum
 
-from sqlalchemy import CheckConstraint, ForeignKey, SmallInteger, String, Text
+from sqlalchemy import CheckConstraint, ForeignKey, SmallInteger, String, Text, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from bot.db.base import Base
@@ -52,6 +52,9 @@ class Deck(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     code: Mapped[str] = mapped_column(String, unique=True)
     name: Mapped[str] = mapped_column(String)
+    # False for decks with their own cards (Дриада, Зеркало...): spreads only, because
+    # the card-of-the-day descriptions are written for the usual cards.
+    for_daily_card: Mapped[bool] = mapped_column(server_default=true())
 
 
 class DeckCardImage(Base):
@@ -71,6 +74,9 @@ class DeckCardImage(Base):
     )
     file_id_upright: Mapped[str] = mapped_column(String)
     file_id_reversed: Mapped[str] = mapped_column(String)
+    # The card's name in this deck when it has its own (Дриада, Адепт Мечей);
+    # None means the usual name, Card.name_ru.
+    card_name: Mapped[str | None] = mapped_column(String)
 
 
 class CardDescription(CreatedAtMixin, Base):

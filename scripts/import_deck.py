@@ -1,24 +1,28 @@
 """One-off import of a deck's card images.
 
 For every card the script:
-1. finds its image file by name (major_arcana_fool.png, minor_arcana_cups_queen.png, ...);
+1. finds its image file by name, as the deck's layout in scripts/deck_layouts.py says
+   (major_arcana_fool.png, младший_аркан_желуди_01.jpg, ...);
 2. scales it down and converts to JPEG, and makes a reversed (rotated 180°) copy;
 3. posts both to the private storage channel, which gives their Telegram file_ids;
-4. saves the file_ids to deck_card_images.
+4. saves the file_ids, and the card's own name in this deck if it has one,
+   to deck_card_images.
 
 Nothing is written to disk. Running it again re-uploads the images and overwrites the rows.
 
-    uv run python -m scripts.import_deck --source ~/Downloads/tarot \\
-        --deck rider_waite --name "Райдер–Уэйт"
+    uv run python -m scripts.import_deck --deck rider_waite --source ~/Downloads/tarot
+    uv run python -m scripts.import_deck --deck fairy_russian \\
+        --source ~/Downloads/Fairy_Tarot_Russian_Version
 
     # Check file names and image processing only: no Telegram, no database.
-    uv run python -m scripts.import_deck --source ~/Downloads/tarot --dry-run
+    uv run python -m scripts.import_deck --deck manara --source ~/Downloads/Manara --dry-run
+
+Decks: rider_waite, fairy_russian, illuminati, romantic, manara.
 """
 
 import argparse
 import asyncio
 import io
-import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from bot.config import DeckImportSettings, get_database_settings
 from bot.db import create_engine, create_session_factory
 from bot.db.models import Card, Deck, DeckCardImage
+from scripts.deck_layouts import LAYOUTS, SUITS, DeckLayout
 
 TARGET_HEIGHT = 1280  # Telegram does not show photos larger than this anyway.
 JPEG_QUALITY = 90
@@ -41,46 +46,8 @@ IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg"}
 # waits whenever Telegram asks it to slow down.
 DELAY_BETWEEN_MESSAGES = 3.0
 
-MAJOR_ARCANA_SLUGS = [
-    "fool",
-    "magician",
-    "priestess",
-    "empress",
-    "emperor",
-    "hierophant",
-    "lovers",
-    "chariot",
-    "strength",
-    "hermit",
-    "fortune",
-    "justice",
-    "hanged",
-    "death",
-    "temperance",
-    "devil",
-    "tower",
-    "star",
-    "moon",
-    "sun",
-    "judgement",
-    "world",
-]
-MINOR_RANKS = {
-    "ace": 1,
-    **{str(number): number for number in range(2, 11)},
-    "page": 11,
-    "knight": 12,
-    "queen": 13,
-    "king": 14,
-}
-MAJOR_PATTERN = re.compile(r"major_arcana_(?P<slug>[a-z]+)")
-MINOR_PATTERN = re.compile(
-    r"minor_arcana_(?P<suit>wands|cups|swords|pentacles)_(?P<rank>[a-z0-9]+)"
-)
-EXPECTED_CODES = {f"major_{number:02d}" for number in range(len(MAJOR_ARCANA_SLUGS))} | {
-    f"{suit}_{number:02d}"
-    for suit in ("wands", "cups", "swords", "pentacles")
-    for number in MINOR_RANKS.values()
+EXPECTED_CODES = {f"major_{number:02d}" for number in range(22)} | {
+    f"{suit}_{number:02d}" for suit in SUITS for number in range(1, 15)
 }
 
 
@@ -89,39 +56,33 @@ class DeckImportError(Exception):
 
 
 @dataclass(frozen=True)
+class SourceCard:
+    path: Path
+    # The card's name in this deck; None: the usual name.
+    name: str | None
+
+
+@dataclass(frozen=True)
 class ProcessedImage:
     upright: bytes
     reversed: bytes
 
 
-def card_code_from_filename(stem: str) -> str | None:
-    """major_arcana_fool -> major_00, minor_arcana_cups_queen -> cups_13."""
-    if match := MAJOR_PATTERN.fullmatch(stem):
-        slug = match["slug"]
-        if slug in MAJOR_ARCANA_SLUGS:
-            return f"major_{MAJOR_ARCANA_SLUGS.index(slug):02d}"
-    elif match := MINOR_PATTERN.fullmatch(stem):
-        number = MINOR_RANKS.get(match["rank"])
-        if number is not None:
-            return f"{match['suit']}_{number:02d}"
-    return None
-
-
-def find_card_files(source: Path) -> dict[str, Path]:
+def find_card_files(source: Path, layout: DeckLayout) -> dict[str, SourceCard]:
     """Map every card code to its file. Fails if any card is missing or a file is unknown."""
-    files: dict[str, Path] = {}
+    files: dict[str, SourceCard] = {}
     unknown: list[str] = []
     duplicates: list[str] = []
     for path in sorted(source.iterdir()):
         if not path.is_file() or path.suffix.lower() not in IMAGE_EXTENSIONS:
             continue
-        code = card_code_from_filename(path.stem)
-        if code is None:
+        card = layout.files.get(path.stem)
+        if card is None:
             unknown.append(path.name)
-        elif code in files:
-            duplicates.append(f"{files[code].name} / {path.name}")
+        elif card.code in files:
+            duplicates.append(f"{files[card.code].path.name} / {path.name}")
         else:
-            files[code] = path
+            files[card.code] = SourceCard(path, card.name)
 
     problems = []
     if unknown:
@@ -169,22 +130,34 @@ async def upload_photo(bot: Bot, chat_id: int, data: bytes, filename: str, capti
         return message.photo[-1].file_id
 
 
-async def get_or_create_deck(session: AsyncSession, code: str, name: str) -> Deck:
+async def get_or_create_deck(
+    session: AsyncSession, code: str, name: str, for_daily_card: bool
+) -> Deck:
     deck = await session.scalar(select(Deck).where(Deck.code == code))
     if deck is None:
-        deck = Deck(code=code, name=name)
+        deck = Deck(code=code, name=name, for_daily_card=for_daily_card)
         session.add(deck)
     else:
         deck.name = name
+        deck.for_daily_card = for_daily_card
     await session.flush()
     return deck
 
 
 async def save_image(
-    session: AsyncSession, deck_id: int, card_id: int, upright: str, reversed_: str
+    session: AsyncSession,
+    deck_id: int,
+    card_id: int,
+    upright: str,
+    reversed_: str,
+    card_name: str | None,
 ) -> None:
     statement = insert(DeckCardImage).values(
-        deck_id=deck_id, card_id=card_id, file_id_upright=upright, file_id_reversed=reversed_
+        deck_id=deck_id,
+        card_id=card_id,
+        file_id_upright=upright,
+        file_id_reversed=reversed_,
+        card_name=card_name,
     )
     await session.execute(
         statement.on_conflict_do_update(
@@ -192,22 +165,26 @@ async def save_image(
             set_={
                 "file_id_upright": statement.excluded.file_id_upright,
                 "file_id_reversed": statement.excluded.file_id_reversed,
+                "card_name": statement.excluded.card_name,
             },
         )
     )
 
 
-def dry_run(files: dict[str, Path]) -> None:
+def dry_run(files: dict[str, SourceCard]) -> None:
     total = 0
-    for code, path in sorted(files.items()):
-        processed = process_image(path)
+    for code, source in sorted(files.items()):
+        processed = process_image(source.path)
         size = len(processed.upright) + len(processed.reversed)
         total += size
-        print(f"{code:<14} {path.name:<40} {len(processed.upright) // 1024:>5} КБ")
+        name = source.name or ""
+        print(
+            f"{code:<14} {source.path.name:<40} {name:<24} {len(processed.upright) // 1024:>5} КБ"
+        )
     print(f"Все {len(files)} карт в порядке, всего {total / 1024 / 1024:.1f} МБ (обе ориентации).")
 
 
-async def run_import(files: dict[str, Path], deck_code: str, deck_name: str) -> None:
+async def run_import(files: dict[str, SourceCard], deck_code: str, layout: DeckLayout) -> None:
     settings = DeckImportSettings()
     engine = create_engine(get_database_settings().url)
     session_factory = create_session_factory(engine)
@@ -219,31 +196,32 @@ async def run_import(files: dict[str, Path], deck_code: str, deck_name: str) -> 
                 raise DeckImportError(
                     f"В базе нет карт: {', '.join(missing)}. Выполните: uv run alembic upgrade head"
                 )
-            deck = await get_or_create_deck(session, deck_code, deck_name)
+            deck = await get_or_create_deck(session, deck_code, layout.name, layout.for_daily_card)
             await session.commit()
 
-            for index, (code, path) in enumerate(sorted(files.items()), start=1):
+            for index, (code, source) in enumerate(sorted(files.items()), start=1):
                 card = cards[code]
-                print(f"[{index}/{len(files)}] {card.name_ru}")
-                processed = process_image(path)
+                name = source.name or card.name_ru
+                print(f"[{index}/{len(files)}] {name}")
+                processed = process_image(source.path)
                 upright = await upload_photo(
                     bot,
                     settings.storage_chat_id,
                     processed.upright,
                     f"{code}.jpg",
-                    f"{card.name_ru} ({code})",
+                    f"{layout.name}: {name} ({code})",
                 )
                 reversed_ = await upload_photo(
                     bot,
                     settings.storage_chat_id,
                     processed.reversed,
                     f"{code}_reversed.jpg",
-                    f"{card.name_ru} ({code}), перевёрнутая",
+                    f"{layout.name}: {name} ({code}), перевёрнутая",
                 )
                 # Commit card by card so an interrupted run keeps what it uploaded.
-                await save_image(session, deck.id, card.id, upright, reversed_)
+                await save_image(session, deck.id, card.id, upright, reversed_, source.name)
                 await session.commit()
-        print(f"Готово: колода «{deck_name}», {len(files)} карт.")
+        print(f"Готово: колода «{layout.name}», {len(files)} карт.")
     finally:
         await bot.session.close()
         await engine.dispose()
@@ -252,8 +230,12 @@ async def run_import(files: dict[str, Path], deck_code: str, deck_name: str) -> 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Import a deck's card images into Telegram.")
     parser.add_argument("--source", type=Path, required=True, help="folder with card images")
-    parser.add_argument("--deck", default="rider_waite", help="deck code (default: rider_waite)")
-    parser.add_argument("--name", default="Райдер–Уэйт", help="deck name shown to users")
+    parser.add_argument(
+        "--deck",
+        default="rider_waite",
+        choices=sorted(LAYOUTS),
+        help="deck code, see scripts/deck_layouts.py (default: rider_waite)",
+    )
     parser.add_argument(
         "--dry-run",
         action="store_true",
@@ -267,12 +249,13 @@ def main() -> None:
     source = args.source.expanduser()
     if not source.is_dir():
         raise SystemExit(f"Папка не найдена: {source}")
+    layout = LAYOUTS[args.deck]
     try:
-        files = find_card_files(source)
+        files = find_card_files(source, layout)
         if args.dry_run:
             dry_run(files)
         else:
-            asyncio.run(run_import(files, args.deck, args.name))
+            asyncio.run(run_import(files, args.deck, layout))
     except DeckImportError as error:
         raise SystemExit(str(error)) from None
 

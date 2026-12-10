@@ -36,8 +36,11 @@ class BotSettings(BaseSettings):
     log_level: str = "INFO"
     # "Today" for the card of the day is the date in this time zone.
     bot_timezone: str = "Europe/Minsk"
-    # The deck whose images users see (code from scripts/import_deck.py --deck).
+    # The deck of the spreads (code from scripts/import_deck.py --deck); any deck.
     default_deck_code: str = "rider_waite"
+    # The deck of the card of the day: only one with the usual cards (for_daily_card),
+    # since the card descriptions are written for them.
+    daily_card_deck_code: str = "rider_waite"
     # When subscribers get the card of the day, in BOT_TIMEZONE.
     broadcast_time: time = time(9, 0)
 
