@@ -3,9 +3,11 @@ from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
 import pytest
+from aiogram.types import ReplyKeyboardMarkup
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from bot import keyboards
 from bot.clock import today
 from bot.daily_card_message import build_daily_card_message
 from bot.db.models import (
@@ -203,9 +205,13 @@ class FakeBot:
         self.sent: list[tuple] = []
         self._fail = fail
 
-    async def send_photo(self, chat_id: int, photo: str, *, caption: str) -> None:
+    async def send_photo(
+        self, chat_id: int, photo: str, *, caption: str, reply_markup: ReplyKeyboardMarkup
+    ) -> None:
         if self._fail is not None:
             raise self._fail
+        # The card always comes with the menu, to refresh an old saved keyboard.
+        assert reply_markup == keyboards.main_menu()
         self.sent.append(("photo", chat_id, photo, caption))
 
     async def send_message(self, chat_id: int, text: str) -> None:

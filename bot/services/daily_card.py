@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from bot import keyboards
 from bot.daily_card_message import build_daily_card_message
 from bot.db.models import Card, DailyCard, DailyCardSource, User
 from bot.services.deck import get_card_content
@@ -114,7 +115,14 @@ async def issue_daily_card(
         return IssueResult.NO_CONTENT
 
     message = build_daily_card_message(drawn.card.name_ru, drawn.is_reversed, content.description)
-    await bot.send_photo(user.telegram_id, content.file_id, caption=message.caption)
+    # With the menu: so that users whose saved keyboard is old get the new buttons too
+    # (the broadcast reaches them even if they never press /start again).
+    await bot.send_photo(
+        user.telegram_id,
+        content.file_id,
+        caption=message.caption,
+        reply_markup=keyboards.main_menu(),
+    )
     await session.commit()
     if message.rest:
         await bot.send_message(user.telegram_id, message.rest)

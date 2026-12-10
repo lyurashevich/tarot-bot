@@ -61,6 +61,8 @@ class DeckLayout:
     # card-of-the-day descriptions, so they are used in spreads only.
     for_daily_card: bool
     files: dict[str, CardFile]  # file name without extension -> card
+    # Explicit pictures: users confirm being 18+ before choosing the deck.
+    is_adult: bool = False
 
 
 def _majors(stems: list[str], names: list[str] | None) -> dict[str, CardFile]:
@@ -289,5 +291,6 @@ LAYOUTS: dict[str, DeckLayout] = {
             _PLAIN_NUMBERS,
             _KNAVE_COURTS,
         ),
+        is_adult=True,
     ),
 }

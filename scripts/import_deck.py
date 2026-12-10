@@ -130,16 +130,14 @@ async def upload_photo(bot: Bot, chat_id: int, data: bytes, filename: str, capti
         return message.photo[-1].file_id
 
 
-async def get_or_create_deck(
-    session: AsyncSession, code: str, name: str, for_daily_card: bool
-) -> Deck:
+async def get_or_create_deck(session: AsyncSession, code: str, layout: DeckLayout) -> Deck:
     deck = await session.scalar(select(Deck).where(Deck.code == code))
     if deck is None:
-        deck = Deck(code=code, name=name, for_daily_card=for_daily_card)
+        deck = Deck(code=code)
         session.add(deck)
-    else:
-        deck.name = name
-        deck.for_daily_card = for_daily_card
+    deck.name = layout.name
+    deck.for_daily_card = layout.for_daily_card
+    deck.is_adult = layout.is_adult
     await session.flush()
     return deck
 
@@ -196,7 +194,7 @@ async def run_import(files: dict[str, SourceCard], deck_code: str, layout: DeckL
                 raise DeckImportError(
                     f"В базе нет карт: {', '.join(missing)}. Выполните: uv run alembic upgrade head"
                 )
-            deck = await get_or_create_deck(session, deck_code, layout.name, layout.for_daily_card)
+            deck = await get_or_create_deck(session, deck_code, layout)
             await session.commit()
 
             for index, (code, source) in enumerate(sorted(files.items()), start=1):

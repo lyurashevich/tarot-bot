@@ -1,6 +1,6 @@
 from enum import StrEnum
 
-from sqlalchemy import CheckConstraint, ForeignKey, SmallInteger, String, Text, true
+from sqlalchemy import CheckConstraint, ForeignKey, SmallInteger, String, Text, false, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from bot.db.base import Base
@@ -55,6 +55,8 @@ class Deck(Base):
     # False for decks with their own cards (Дриада, Зеркало...): spreads only, because
     # the card-of-the-day descriptions are written for the usual cards.
     for_daily_card: Mapped[bool] = mapped_column(server_default=true())
+    # Explicit pictures (Manara): chosen only after the user confirms being 18+.
+    is_adult: Mapped[bool] = mapped_column(server_default=false())
 
 
 class DeckCardImage(Base):

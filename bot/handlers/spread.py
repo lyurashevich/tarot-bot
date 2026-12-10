@@ -12,9 +12,11 @@ from aiogram.types import Message
 from aiogram.utils.chat_action import ChatActionSender
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from bot import texts
+from bot import keyboards, texts
 from bot.ai import AIClient, AIUnavailableError
 from bot.config import BotSettings
+from bot.db.models import User
+from bot.services.deck import get_user_deck
 from bot.services.speech import Transcriber
 from bot.services.spread import (
     QUESTION_MAX_LENGTH,
@@ -85,7 +87,8 @@ async def _wait_for_question(
     # even with a storage where every call is a separate round trip.
     await state.set_data({"kind": kind})
     await state.set_state(SpreadStates.waiting_for_question)
-    await message.answer(ask_text)
+    # With the menu: refreshes an old saved keyboard (e.g. one without «Колода»).
+    await message.answer(ask_text, reply_markup=keyboards.main_menu())
 
 
 @router.message(SpreadStates.waiting_for_question, F.text, ~_MENU_OR_COMMAND)
@@ -95,8 +98,9 @@ async def handle_question(
     session: AsyncSession,
     settings: BotSettings,
     ai: AIClient,
+    user: User,
 ) -> None:
-    await _answer_question(message, message.text, state, session, settings, ai)
+    await _answer_question(message, message.text, state, session, settings, ai, user)
 
 
 @router.message(SpreadStates.waiting_for_question, F.voice)
@@ -107,6 +111,7 @@ async def handle_voice_question(
     settings: BotSettings,
     ai: AIClient,
     transcriber: Transcriber,
+    user: User,
 ) -> None:
     """A question as a voice message: recognize it, show the text, then as a typed question."""
     # Checked before downloading: Telegram tells the length of the voice message.
@@ -146,7 +151,7 @@ async def handle_voice_question(
         return
 
     await message.reply(texts.VOICE_HEARD.format(question=html.escape(question)))
-    await _answer_question(message, question, state, session, settings, ai, max_length=None)
+    await _answer_question(message, question, state, session, settings, ai, user, max_length=None)
 
 
 async def _answer_question(
@@ -156,6 +161,7 @@ async def _answer_question(
     session: AsyncSession,
     settings: BotSettings,
     ai: AIClient,
+    user: User,
     max_length: int | None = QUESTION_MAX_LENGTH,
 ) -> None:
     """Check the question (typed or recognized) and read the spread for it."""
@@ -172,10 +178,12 @@ async def _answer_question(
             try:
                 kind = (await state.get_data()).get("kind", SpreadKind.THREE_CARDS)
                 await state.clear()
+                deck = await get_user_deck(session, user, settings.default_deck_code)
+                deck_code = deck.code if deck else settings.default_deck_code
                 if kind == SpreadKind.YES_NO:
-                    await _read_yes_no(message, question, session, settings, ai)
+                    await _read_yes_no(message, question, session, deck_code, ai)
                 else:
-                    await _read_spread(message, question, session, settings, ai)
+                    await _read_spread(message, question, session, deck_code, ai)
             finally:
                 _readings.finish(message.chat.id)
 
@@ -184,14 +192,14 @@ async def _read_spread(
     message: Message,
     question: str,
     session: AsyncSession,
-    settings: BotSettings,
+    deck_code: str,
     ai: AIClient,
 ) -> None:
     """Draw the cards, ask the AI, send the album and the reading."""
     # Shown while the cards are read; deleted once the answer (or an error) is sent.
     waiting = await message.reply(texts.SPREAD_IN_PROGRESS)
     try:
-        cards = await draw_spread(session, deck_code=settings.default_deck_code)
+        cards = await draw_spread(session, deck_code=deck_code)
         if cards is None:
             await message.answer(texts.SOMETHING_WENT_WRONG)
             return
@@ -226,14 +234,14 @@ async def _read_yes_no(
     message: Message,
     question: str,
     session: AsyncSession,
-    settings: BotSettings,
+    deck_code: str,
     ai: AIClient,
 ) -> None:
     """Draw one card, ask the AI, send the card with the answer in its caption."""
     # Shown while the card is read; deleted once the answer (or an error) is sent.
     waiting = await message.reply(texts.YES_NO_IN_PROGRESS)
     try:
-        cards = await draw_spread(session, deck_code=settings.default_deck_code, size=1)
+        cards = await draw_spread(session, deck_code=deck_code, size=1)
         if cards is None:
             await message.answer(texts.SOMETHING_WENT_WRONG)
             return

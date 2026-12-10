@@ -73,6 +73,7 @@ async def _send(
         settings=MagicMock(),
         ai=MagicMock(),
         transcriber=transcriber,
+        user=MagicMock(),
     )
 
 

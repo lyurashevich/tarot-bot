@@ -2,7 +2,7 @@ from aiogram import F, Router
 from aiogram.types import Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from bot import clock, texts
+from bot import clock, keyboards, texts
 from bot.config import BotSettings
 from bot.db.models import DailyCardSource, User
 from bot.services.daily_card import IssueResult, issue_daily_card
@@ -24,6 +24,6 @@ async def handle_daily_card(
     )
     match result:
         case IssueResult.ALREADY_HAD:
-            await message.answer(texts.DAILY_CARD_ALREADY_DRAWN)
+            await message.answer(texts.DAILY_CARD_ALREADY_DRAWN, reply_markup=keyboards.main_menu())
         case IssueResult.NO_CONTENT:
             await message.answer(texts.SOMETHING_WENT_WRONG)

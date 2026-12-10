@@ -4,9 +4,9 @@ from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 
-from bot import texts
+from bot import keyboards, texts
 from bot.ai import AIUnavailableError
-from bot.db.models import Arcana, Card
+from bot.db.models import Arcana, Card, Deck
 from bot.handlers import spread
 from bot.handlers.spread import SpreadKind
 from bot.services.spread import DrawnSpreadCard, ReadingsInProgress, YesNoAnswer
@@ -43,7 +43,9 @@ async def test_yes_no_button_waits_for_a_yes_no_question() -> None:
         call.set_data({"kind": SpreadKind.YES_NO}),
         call.set_state(spread.SpreadStates.waiting_for_question),
     ]
-    message.answer.assert_awaited_once_with(texts.YES_NO_ASK_QUESTION)
+    message.answer.assert_awaited_once_with(
+        texts.YES_NO_ASK_QUESTION, reply_markup=keyboards.main_menu()
+    )
 
 
 async def test_spread_button_waits_for_a_three_card_question() -> None:
@@ -52,7 +54,9 @@ async def test_spread_button_waits_for_a_three_card_question() -> None:
     await spread.handle_spread(message, state)
 
     state.set_data.assert_awaited_once_with({"kind": SpreadKind.THREE_CARDS})
-    message.answer.assert_awaited_once_with(texts.SPREAD_ASK_QUESTION)
+    message.answer.assert_awaited_once_with(
+        texts.SPREAD_ASK_QUESTION, reply_markup=keyboards.main_menu()
+    )
 
 
 async def test_yes_no_is_refused_while_another_reading_is_in_progress(
@@ -72,24 +76,32 @@ async def test_yes_no_is_refused_while_another_reading_is_in_progress(
 
 @pytest.fixture
 def read(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
-    """(spread, question) for every reading started."""
+    """(spread, question) for every reading started; the user's deck is "fairy_russian"."""
     calls = []
 
-    async def fake_read_spread(message, question, *args) -> None:
+    async def fake_read_spread(message, question, session, deck_code, ai) -> None:
+        assert deck_code == "fairy_russian"
         calls.append(("three_cards", question))
 
-    async def fake_read_yes_no(message, question, *args) -> None:
+    async def fake_read_yes_no(message, question, session, deck_code, ai) -> None:
+        assert deck_code == "fairy_russian"
         calls.append(("yes_no", question))
+
+    async def fake_get_user_deck(session, user, default_code):
+        return Deck(code="fairy_russian", name="Таро русских сказок")
 
     monkeypatch.setattr(spread, "_read_spread", fake_read_spread)
     monkeypatch.setattr(spread, "_read_yes_no", fake_read_yes_no)
+    monkeypatch.setattr(spread, "get_user_deck", fake_get_user_deck)
     return calls
 
 
 async def _answer(question: str, data: dict) -> AsyncMock:
     state = AsyncMock()
     state.get_data.return_value = data
-    await spread._answer_question(_message(), question, state, AsyncMock(), MagicMock(), None)
+    await spread._answer_question(
+        _message(), question, state, AsyncMock(), MagicMock(), None, MagicMock()
+    )
     return state
 
 
@@ -144,7 +156,7 @@ def _patch_reading(monkeypatch: pytest.MonkeyPatch, answer: YesNoAnswer | Except
 
 
 async def _read_yes_no(message: MagicMock) -> None:
-    await spread._read_yes_no(message, "вопрос", AsyncMock(), MagicMock(), None)
+    await spread._read_yes_no(message, "вопрос", AsyncMock(), "rider_waite", None)
 
 
 async def test_one_card_is_sent_with_the_answer_in_its_caption(

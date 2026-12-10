@@ -7,7 +7,8 @@ BUTTON_DAILY_CARD = "🃏 Карта дня"
 BUTTON_SPREAD = "🔮 Расклад"
 BUTTON_YES_NO = "✨ Да / Нет"
 BUTTON_SUBSCRIPTION = "🔔 Подписка"
-MENU_BUTTONS = (BUTTON_DAILY_CARD, BUTTON_SPREAD, BUTTON_YES_NO, BUTTON_SUBSCRIPTION)
+BUTTON_DECK = "🎴 Колода"
+MENU_BUTTONS = (BUTTON_DAILY_CARD, BUTTON_SPREAD, BUTTON_YES_NO, BUTTON_SUBSCRIPTION, BUTTON_DECK)
 
 WELCOME = (
     "Добро пожаловать в «Шёпот Арканов» 🌙\n"
@@ -18,6 +19,7 @@ WELCOME = (
     "🔮 <b>Расклад</b> — задай вопрос, и три карты ответят на него вместе.\n"
     "✨ <b>Да / Нет</b> — короткий ответ одной картой.\n"
     "🔔 <b>Подписка</b> — карта дня будет приходить к тебе сама каждый день.\n"
+    "🎴 <b>Колода</b> — выбери, на какой колоде гадать в раскладах.\n"
     "\n"
     "<i>Трактовки карт — повод задуматься, а не руководство к действию.</i>\n"
     "\n"
@@ -49,6 +51,32 @@ def subscription_status(is_subscribed: bool, broadcast_time: time) -> str:
     if is_subscribed:
         return f"Подписка включена ✅ Карта дня будет приходить каждый день в {at}."
     return f"Подписка выключена. Включи и карта дня будет приходить сама каждый день в {at}."
+
+
+# {deck} is escaped HTML in all the deck texts.
+DECK_CURRENT = (
+    "Сейчас ты гадаешь на колоде «{deck}» 🎴\n"
+    "\n"
+    "Колода нужна для раскладов и «Да / Нет». Карта дня всегда приходит "
+    "из классической колоды."
+)
+# When the default deck itself is missing (a mistake in DEFAULT_DECK_CODE).
+DECK_CHOOSE = "Выбери колоду для раскладов и «Да / Нет» 🎴"
+DECK_CHOSEN = "Колода «{deck}» выбрана ✨ Вот как выглядят её карты."
+DECK_UNAVAILABLE = "Эта колода сейчас недоступна, выбери другую."
+DECK_ADULT_CONFIRM = (
+    "🔞 В колоде «{deck}» откровенные изображения.\n"
+    "\n"
+    "Подтверди, что тебе есть 18 лет. Спрошу только один раз."
+)
+BUTTON_ADULT_YES = "Да, мне 18+"
+BUTTON_ADULT_CANCEL = "Отмена"
+
+
+def deck_button(name: str, *, is_current: bool, is_adult: bool) -> str:
+    mark = "✓ " if is_current else ""
+    adult = " 🔞" if is_adult else ""
+    return f"{mark}{name}{adult}"
 
 
 SPREAD_ASK_QUESTION = (
@@ -85,6 +113,7 @@ BOT_DESCRIPTION = (
     "🔮 Расклад из трёх карт — ответ на твой вопрос\n"
     "✨ Да / Нет — короткий ответ одной картой\n"
     "🔔 Ежедневная карта по подписке\n"
+    "🎴 Несколько колод на выбор\n"
     "\n"
     "Нажми «Запустить», чтобы начать."
 )

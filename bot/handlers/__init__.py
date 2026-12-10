@@ -1,6 +1,6 @@
 from aiogram import Router
 
-from bot.handlers import daily_card, menu, spread, start, subscription
+from bot.handlers import daily_card, deck, menu, spread, start, subscription
 
 
 def build_router() -> Router:
@@ -12,6 +12,7 @@ def build_router() -> Router:
     router.include_router(start.router)
     router.include_router(daily_card.router)
     router.include_router(subscription.router)
+    router.include_router(deck.router)
     # Last: its catch-all handler answers any message the routers above did not handle.
     router.include_router(menu.router)
     return router
